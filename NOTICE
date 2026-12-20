@@ -1,0 +1,17 @@
+BBKH3-CardManager
+Copyright 2026 HelloClyde
+
+The project code, documentation and synthetic sample artwork are distributed
+under the Apache License, Version 2.0. See LICENSE.
+
+本工具为独立开发的 Windows 读卡器工具。步步高、BBK 和 H3 名称仅用于
+标明适用产品。项目未获厂商背书，不分发系统固件、官方应用、字库、卡镜像
+或用户文件。界面使用系统已安装字体。测试图标和数据由 fixtures_h3.py 生成。
+
+Windows builds bundle Python and Tcl/Tk and use the PyInstaller bootloader.
+Their own terms apply. Copies of the license texts are provided in licenses/.
+Python 3.11   https://github.com/python/cpython/tree/v3.11.9
+Tcl 8.6       https://github.com/tcltk/tcl/tree/core-8-6-16
+Tk 8.6        https://github.com/tcltk/tk/tree/core-8-6-16
+PyInstaller   https://github.com/pyinstaller/pyinstaller/tree/v6.16.0
+The PyInstaller bootloader exception is described in licenses/PyInstaller.txt.
