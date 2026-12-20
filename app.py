@@ -10,6 +10,7 @@ from tkinter import ttk, messagebox as msg, filedialog as dlg, simpledialog
 
 import card
 import bua
+import desktop
 import windows as win
 
 NAVY="#102F3E"
@@ -95,7 +96,7 @@ class App:
         mast.pack(fill="x")
         label(mast," H3 ",WHITE,TEAL,22,True,pady=3).pack(side="left",padx=(22,12),pady=16)
         label(mast,"系统卡管理器",WHITE,sz=20,bold=True).pack(side="left")
-        label(mast,"适用 H3 V2.00", "#B0CDD4",sz=13).pack(side="left",padx=12)
+        label(mast,"v1.1.0   ·   适用 H3 V2.00", "#B0CDD4",sz=13).pack(side="left",padx=12)
         self.connection=label(mast,"未连接", "#BFDDD8",sz=14,anchor="e")
         self.connection.pack(side="right",padx=22)
         status=tk.Frame(root,bg=WHITE)
@@ -176,6 +177,8 @@ class App:
         self.up.pack(side="left")
         self.path=label(nav,"",sz=14,bold=True,anchor="w")
         button(nav,"刷新",self.refresh,BG,TEAL).pack(side="right")
+        self.desktopbtn=button(nav,"同步桌面图标",self.sync_icons,BG,TEAL)
+        self.desktopbtn.pack(side="right")
         self.path.pack(side="left",fill="x",expand=True,padx=9)
         act=tk.Frame(body,bg=WHITE)
         act.pack(padx=16,pady=(12,10),fill="x")
@@ -278,7 +281,8 @@ class App:
         ready=not self.busy and self.dev and self.v
         sel=self.tree.selection()
         rw=bool(ready and self.dev.writable and self.v.mirrored)
-        self.installbtn.config(state="normal" if ready and "B" in self.vols else "disabled")
+        for btn in (self.installbtn,self.desktopbtn):
+            btn.config(state="normal" if ready and "B" in self.vols and "C" in self.vols else "disabled")
         for b,ok in zip(self.buttons,[ready and sel,rw,rw,rw and len(sel)==1]):
             b.config(state="normal" if ok else "disabled")
         for b in [self.edit,self.detach,self.back]:
@@ -465,8 +469,8 @@ class App:
             if self.apps:
                 t=number(e) if e.name in self.meta and self.meta[e.name] else "—"
                 if t in bua.RESERVED:
-                    warnings.append(f"编号 {t} 与内置「{bua.RESERVED[t]}」重复，桌面可能不显示。")
-                    name+="   ·   编号冲突"
+                    warnings.append(f"编号 {t} 与内置「{bua.RESERVED[t]}」相同，同步时会保留两个图标。")
+                    name+="   ·   共用编号"
                     tag=("warning",)
                 elif e.name in self.meta and self.meta[e.name] is None:
                     warnings.append("有文件的应用信息无法识别，请检查来源。")
@@ -517,13 +521,48 @@ class App:
                 self.v.export(e,Path(folder)/card.valid_name(e.name))
         self.task("正在导出…",run,lambda _:self.status.config(text=f"已导出 {len(rows)} 项到 {folder}"))
 
-    def choose_packages(self):
-        if self.busy or not self.dev or "B" not in self.vols:
+    def sync_icons(self):
+        d=self.dev
+        if self.busy or not d:
+            return
+        def inspect():
+            self.same()
+            return desktop.plan(d)
+        def preview(pair):
+            old,new=pair
+            if old is None or old==new:
+                text="未生成桌面缓存，H3 下次启动时将扫描应用。" if old is None else "桌面图标已是最新。"
+                msg.showinfo("同步桌面图标",text,parent=self.root)
+                return
+            backup=d.physical and not d.writable
+            tip="将先备份并校验整卡。" if backup else ("写入期间请勿拔卡。" if d.physical else "将直接修改镜像，请保留原始副本。")
+            if not msg.askyesno("同步桌面图标",f"{d.title}\n\n桌面记录从 {card.u(old,desktop.TOTAL)} 项更新到 "
+                    f"{card.u(new,desktop.TOTAL)} 项。\n按 B 盘应用目录补齐图标、清理已删除的应用记录，"
+                    f"保留内置项和壁纸。\n只更新 H3 的 C:\\desktop.cfg。{tip}\n\n继续吗？",default="no",parent=self.root):
+                return
+            def start():
+                if not self.dev.writable:
+                    self.writable_image()
+                def write():
+                    self.same()
+                    return desktop.sync(self.dev,pair)
+                def done(text):
+                    self.refresh()
+                    msg.showinfo("同步完成",text,parent=self.root)
+                self.task("正在同步桌面图标…",write,done,lambda e:self.close() if isinstance(e,OSError) else None)
+            if backup:
+                self.backup(True,start)
+            else:
+                start()
+        self.task("正在比对应用目录和桌面缓存…",inspect,preview)
+
+    def choose_packages(self,paths=None):
+        if self.busy or not self.dev or "B" not in self.vols or "C" not in self.vols:
             return
         if self.dev.physical:
             card.check(not self.dev.info["readonly"] and set(self.vols)==set(card.LAYOUT),
                        "读卡器只读或未识别全部系统卷，请检查写保护和系统卡。")
-        paths=dlg.askopenfilenames(parent=self.root,title="选择要安装的程序（可按 Ctrl 多选）",
+        paths=paths or dlg.askopenfilenames(parent=self.root,title="选择要安装的程序（可按 Ctrl 多选）",
                                    filetypes=[("H3 应用程序","*.bua")])
         if not paths:
             return
@@ -598,6 +637,7 @@ class App:
         else:
             tip="将直接修改上方镜像文件，镜像会保持可写。请保留原始副本。\n本次操作不会安装到实体系统卡。"
             verb="写入镜像"
+        tip+="\n安装后自动同步 H3 桌面图标。已安装但缺图标时，可单独点「同步桌面图标」。"
         label(dia,tip,fg=INK,bg=BG,sz=13,justify="left",anchor="w",padx=12,pady=10).pack(fill="x",padx=22,pady=6)
         bar=tk.Frame(dia,bg=WHITE)
         bar.pack(fill="x",padx=22,pady=(7,18))
@@ -630,17 +670,24 @@ class App:
         completed=[]
         def run():
             self.same()
-            return bua.install(self.dev,preview,batch,self.progress,completed)
-        def done(v):
+            v=bua.install(self.dev,preview,batch,self.progress,completed)
+            cfg=desktop.read(self.dev)
+            return v,(f"桌面已同步，共 {card.u(cfg,desktop.TOTAL)} 项。" if cfg else "尚无缓存，H3 下次启动时将扫描应用。")
+        def done(result):
+            v,icons=result
             self.show("B",bua.PARTS,v,completed,apps=True)
             tip=("请断开设备，在 Windows 中安全弹出，再装回已关机的 H3。" if self.dev.physical
                  else "已更新镜像文件，实体卡未改动。")
             names="\n".join(completed[:7])+("\n…" if len(completed)>7 else "")
             msg.showinfo("写入完成",f"已写入并核对 {len(completed)} 个程序，跳过 {len(preview[2])-len(completed)} 个。\n"
-                         f"{bua.DEST}\n\n{names}\n\n{tip}\n是否显示图标取决于 H3 桌面。",parent=self.root)
+                         f"{bua.DEST}\n\n{names}\n\n{icons}\n{tip}",parent=self.root)
         def failed(err):
             current=batch[min(len(completed),len(batch)-1)].name
             note=f"已核对 {len(completed)} 项，停止于 {current}。请重新查看应用目录。"
+            if len(completed)==len(batch):
+                note=f"已核对 {len(completed)} 个应用文件，未能确认桌面同步。"
+            if completed:
+                note+="\n检查介质后可单独点「同步桌面图标」，无需重复安装已写入的程序。"
             detail=pretty(err)
             if isinstance(err,OSError):
                 self.close()
@@ -721,10 +768,17 @@ class App:
         if self.busy or not self.dev or not self.dev.writable:
             return
         old=next((e for e in self.rows if e.name.casefold()==name.casefold()),None)
+        appfile=(self.letter=="B" and self.parts==bua.PARTS and name.lower().endswith(".bua")
+                 and action!="mkdir" and not (old and old.directory))
+        if appfile and action=="put":
+            card.check("C" in self.vols,"找不到配置卷，无法同步桌面。")
+            return self.choose_packages([source])
         if action=="put":
             self.external(source)
         verb="删除" if action=="delete" else ("替换" if old else ("导入" if action=="put" else "新建"))
         detail=self.letter+":\\"+"\\".join(self.parts+[name])
+        if appfile:
+            detail+="\n将同步更新 H3 桌面图标。"
         if not msg.askyesno("确认"+verb, f"{self.dev.title}\n\n{verb}  {detail}\n\n将立即写入，操作期间请勿拔卡。",default="no"):
             return
         def run():
@@ -732,7 +786,14 @@ class App:
             current=card.Volume(self.dev,self.letter)
             rows=current.folder(current.locate(self.parts))[1]
             card.check(rows==self.rows and current.fat==self.v.fat,"目录已变化，请重新打开。")
-            return card.change(self.dev,self.letter,self.parts,name,action,source,old is not None)
+            plan=desktop.plan(self.dev,remove=name.casefold()) if appfile else None
+            v=card.change(self.dev,self.letter,self.parts,name,action,source,old is not None)
+            if appfile:
+                try:
+                    desktop.sync(self.dev,plan)
+                except (OSError,ValueError) as err:
+                    raise OSError("文件已删除，桌面同步未完成。检查介质后请点「同步桌面图标」。\n"+str(err)) from err
+            return v
         def done(v):
             self.show(self.letter,self.parts,v,apps=self.apps)
             self.status.config(text=verb+"成功，已回读校验  ·  "+name)

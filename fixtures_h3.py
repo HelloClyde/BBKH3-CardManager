@@ -41,7 +41,21 @@ def fake_bua(name, number):
 
 def programs():
     # Reuse four illustrations while keeping per-program metadata distinct.
-    return {title+".bua":fake_bua(title,100+i) for i,title in enumerate(TITLES)}
+    return {title+".bua":fake_bua(title,100+i+20*(i//20)) for i,title in enumerate(TITLES)}
+
+
+def stale_desktop():
+    """One built-in tool, also on the quick bar, no file-backed icons."""
+    b=bytearray(0x19720)
+    struct.pack_into("<I12s8x4s",b,4,len(b),b".cfgBBK LTD.",b"0.01")
+    tool=struct.pack("<I16s8I256s",0,b"Builtin",0,0,270,12,27,0,0,12,b"Builtin.bua")
+    b[0xcb88:0xcb88+308]=tool
+    b[0x18c08:0x18c08+308]=tool
+    struct.pack_into("<II",b,0x1956c,1,1)
+    struct.pack_into("<I",b,0x195dc,1)
+    b[-8:]=b"settings"
+    struct.pack_into("<I",b,0,sum(b[4:]))
+    return bytes(b)
 
 
 def blank(path):

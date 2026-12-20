@@ -20,9 +20,13 @@ class Meta:
     stamp: str = ""
 
 
+def decoded_header(data):
+    return bytes(x ^ y for x, y in zip(data[:64], b"DWRD"*16)) + data[64:160]
+
+
 def header(data, size):
     check(236 <= size <= LIMIT and len(data) >= 160, "文件不完整或超过 4 MiB")
-    h = bytes(x ^ y for x, y in zip(data[:64], b"DWRD"*16)) + data[64:160]
+    h = decoded_header(data)
     check(h[:12] == bytes.fromhex("42424b008155245d00020002"), "不支持的 H3 程序格式")
     check(sum(h[:156]) == u(h,156) ^ 0x312d464b, "应用信息校验失败")
     pos = u(h,20)
@@ -155,6 +159,7 @@ def required(items):
 
 
 def install(dev, preview, items, progress, completed):
+    import desktop
     original,rows,options=preview
     check(dev.writable and items and all(x in options and x.action in ("new","replace") for x in items),
           "安装清单无效")
@@ -162,6 +167,7 @@ def install(dev, preview, items, progress, completed):
     folder=v.locate(PARTS)
     check(v.fat==original.fat and v.folder(folder)[1]==rows,"应用目录已变化，请重新选择程序。")
     check(v.free>=required(items),"B 盘可用空间不足，请分批安装。")
+    expected=desktop.plan(dev,items)
     for i,item in enumerate(items):
         progress(i/len(items),f"正在安装 {i+1}/{len(items)}   {item.name}")
         v=card.change(dev,"B",PARTS,item.name,"put",item.data,item.action=="replace")
@@ -169,4 +175,6 @@ def install(dev, preview, items, progress, completed):
         if row.length!=len(item.data) or content(v,row)!=item.data:
             raise OSError("安装后内容不一致，请检查备份。")
         completed.append(row.name)
+    progress(1,"正在同步桌面图标…")
+    desktop.sync(dev,expected)
     return v

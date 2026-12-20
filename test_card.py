@@ -7,7 +7,7 @@ import msvcrt
 from windows import control, api, H, w, ok, seek
 from card import *
 
-from fixtures_h3 import sample, programs, fake_bua, PACKAGES
+from fixtures_h3 import sample, programs, fake_bua, PACKAGES, stale_desktop
 
 
 class Test(unittest.TestCase):
@@ -268,8 +268,46 @@ class InstallTest(unittest.TestCase):
         row=next(e for e in v.folder(v.locate(bua.PARTS))[1] if e.name==src.name)
         self.assertEqual(bua.content(v,row),data)
 
+    def test_desktop(self):
+        import bua,desktop
+        from unittest.mock import patch
+        d=Image(self.path,True)
+        self.addCleanup(d.close)
+        self.assertEqual(desktop.plan(d),(None,None))
+        change(d,"C",[],desktop.NAME,"put",stale_desktop())
+        change(d,"B",bua.PARTS,"共享编号.bua","put",fake_bua("共享编号",270))
+        src=self.packages/"测试日历.bua"
+        preview=bua.prepare(d,[src])
+        bua.install(d,preview,preview[2],lambda *a:None,[])
+        cfg=desktop.read(d)
+        self.assertEqual(u(cfg,0),sum(cfg[4:]))
+        self.assertEqual(cfg[-8:],b"settings")
+        self.assertEqual(u(cfg,0x1956c),43)
+        self.assertEqual(u(cfg,0x195dc),3)
+        self.assertEqual(u(cfg,0x18c08),40)
+        self.assertEqual([u(cfg,0xcb88+308*i+28) for i in range(40,43)],[270,270,272])
+        with patch.object(d,"write",side_effect=AssertionError):
+            self.assertIn("最新",desktop.sync(d))
+        # Replace an icon with the other supported geometry.
+        new=bytearray(fake_bua("测试日历",273))
+        new[:64]=bua.decoded_header(new)[:64]
+        struct.pack_into("<I",new,12,272)
+        struct.pack_into("<I",new,156,sum(new[:156])^0x312d464b)
+        new[:64]=bua.decoded_header(new)[:64]
+        src.write_bytes(new)
+        preview=bua.prepare(d,[src])
+        bua.install(d,preview,preview[2],lambda *a:None,[])
+        self.assertNotEqual(u(desktop.read(d),0xcb88+308*42+32),u(cfg,0xcb88+308*42+32))
+        broken=bytes(4)+cfg[4:]
+        change(d,"C",[],desktop.NAME,"put",broken,True)
+        preview=bua.prepare(d,[self.packages/"示例相册.bua"])
+        with patch.object(d,"write",side_effect=AssertionError), self.assertRaisesRegex(ValueError,"缓存"):
+            bua.install(d,preview,preview[2],lambda *a:None,[])
+        self.assertEqual(desktop.read(d),broken)
+
     def test_install_ui(self):
         import app,bua
+        import desktop
         from unittest.mock import patch
         root=app.tk.Tk()
         root.withdraw()
@@ -292,6 +330,11 @@ class InstallTest(unittest.TestCase):
             return next(w for w in children(root.grab_current()) if
                         isinstance(w,app.tk.Button) and w.cget("text")==title)
         paths=[self.packages/n for n in ("测试日历.bua","示例相册.bua","编号冲突.bua")]
+        d=Image(self.path,True)
+        try:
+            change(d,"C",[],desktop.NAME,"put",stale_desktop())
+        finally:
+            d.close()
         with patch.object(app.dlg,"askopenfilenames",return_value=paths) as choose, \
              patch.object(app.msg,"showinfo"), \
              patch.object(app.msg,"showerror",side_effect=lambda t,s,**kw:errors.append(s)):
@@ -299,6 +342,11 @@ class InstallTest(unittest.TestCase):
             wait()
             self.assertTrue(gui.apps)
             self.assertEqual(len(gui.meta),40)
+            with patch.object(app.msg,"askyesno",return_value=False):
+                gui.desktopbtn.invoke()
+                wait()
+                self.assertFalse(gui.dev.writable)
+                self.assertEqual(desktop.read(gui.dev),stale_desktop())
             gui.installbtn.invoke()
             wait()
             button("返回").invoke()
@@ -312,6 +360,7 @@ class InstallTest(unittest.TestCase):
             wait()
             self.assertFalse(errors,errors)
             self.assertEqual(len(gui.meta),42)
+            self.assertEqual(u(desktop.read(gui.dev),desktop.TOTAL),43)
             self.assertEqual(set(e.name for e in gui.selected()),{p.name for p in paths[:2]})
             gui.filter.set("272")
             self.assertEqual(len(gui.items),1)
@@ -374,6 +423,15 @@ class InstallTest(unittest.TestCase):
                 self.assertTrue(gui.dev.writable)
                 self.assertEqual(len(gui.selected()),1)
                 self.assertEqual(bua.content(gui.v,gui.selected()[0]),data)
+            with patch.object(app.msg,"askyesno",return_value=True):
+                gui.remove()
+                wait()
+                self.assertEqual(u(desktop.read(gui.dev),desktop.TOTAL),42)
+                change(gui.dev,"C",[],desktop.NAME,"put",stale_desktop(),True)
+                gui.desktopbtn.invoke()
+                wait()
+                self.assertEqual(u(desktop.read(gui.dev),desktop.TOTAL),42)
+                self.assertFalse(errors,errors)
 
 if __name__=="__main__":
     unittest.main(verbosity=2)
