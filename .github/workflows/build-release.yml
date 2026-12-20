@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: '3.11.9'
           architecture: x64
-      - run: python -m pip install --only-binary=:all: -r requirements-build.txt
+      - run: 'python -m pip install --only-binary=:all: -r requirements-build.txt'
       - name: Test on synthetic images, build and verify
         shell: pwsh
         run: |
